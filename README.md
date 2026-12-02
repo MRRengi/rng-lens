@@ -5,7 +5,7 @@ no pro version: every feature is included.
 
 **Download:** [Windows installer](https://github.com/MRRengi/rng-lens/releases/latest/download/rng-lens-setup.exe) ·
 [phone app (APK)](https://github.com/MRRengi/rng-lens/releases/latest/download/rng-lens.apk) ·
-[all releases](https://github.com/MRRengi/rng-lens/releases) · [website](https://mrrengi.github.io/rng-lens/)
+[all releases](https://github.com/MRRengi/rng-lens/releases) · [website](https://rengi.dev/lens)
 
 ![rng-lens on the PC](docs/img/rng-lens-pc.png)
 
