@@ -7,11 +7,15 @@ no pro version: every feature is included.
 [phone app (APK)](https://github.com/MRRengi/rng-lens/releases/latest/download/rng-lens.apk) ·
 [all releases](https://github.com/MRRengi/rng-lens/releases) · [website](https://rengi.dev/lens)
 
+⭐ **If it saved you a webcam or a Pro upgrade, a star helps others find it.**
+
 ![rng-lens on the PC](docs/img/rng-lens-pc.png)
 
 The app itself is called **Lens** on the PC and the phone (search "Lens" in the Start menu).
 
 ## How it compares
+
+One by one: [vs Iriun Webcam](https://rengi.dev/lens/iriun-alternative) · [vs DroidCam](https://rengi.dev/lens/droidcam-alternative) · [vs Camo](https://rengi.dev/lens/camo-alternative)
 
 | | rng-lens | Typical free phone-webcam apps |
 |---|---|---|
