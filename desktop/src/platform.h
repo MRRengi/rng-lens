@@ -50,4 +50,7 @@ std::string configDir();
 
 bool fileExists(const std::string& path);
 
+// Opens a web page in the default browser.
+void openUrl(const std::string& url);
+
 }  // namespace plat

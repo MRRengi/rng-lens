@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -53,6 +54,20 @@ namespace {
 
 int64_t nowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+long long unixNow() { return (long long)std::time(nullptr); }
+
+const char* kRepoUrl = "https://github.com/MRRengi/rng-lens";
+
+// A filled five-point star (the icon font has none).
+void drawStar(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
+    ImVec2 p[10];
+    for (int i = 0; i < 10; i++) {
+        float a = -1.5707963f + i * 0.6283185f, rr = (i & 1) ? r * 0.45f : r;
+        p[i] = ImVec2(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr);
+    }
+    for (int i = 0; i < 10; i++) dl->AddTriangleFilled(c, p[i], p[(i + 1) % 10], col);
 }
 
 // Tolerant JSON field read: missing, null or mistyped fields give the default instead of throwing.
@@ -493,6 +508,10 @@ public:
             }
             s.init();
         }
+        if (prefs_.firstRun == 0) {
+            prefs_.firstRun = unixNow();
+            prefs_.save();
+        }
         disc_.start();
         for (int i = 0; i < 2; i++) {
             Session& s = *sessions_[i];
@@ -618,6 +637,7 @@ private:
         for (int i = 0; i < active(); i++) sessions_[i]->glassWanted = visible && i == tab_;
         if (visible) syncTheme();
         int64_t nowU = nowMs();
+        countStreamTime(nowU);
         if (prefs_.autoUpdate && (lastUpdateCheck_ == 0 || nowU - lastUpdateCheck_ > 6 * 3600 * 1000LL)) {
             lastUpdateCheck_ = nowU;
             updater_.check(RNGLENS_VERSION);
@@ -967,18 +987,81 @@ private:
             if (ui::sidebarItem(it.icon, it.label, section_ == it.id, badge)) section_ = it.id;
         }
         ImGui::PopStyleVar();
-        drawUpdateCard();
+        if (!drawUpdateCard()) drawStarCard();
     }
 
-    // Bottom of the sidebar: a newer release is out.
-    void drawUpdateCard() {
+    // Total streaming time, for the star card. Saved every few minutes, not every frame.
+    void countStreamTime(int64_t now) {
+        int64_t dt = lastTickMs_ ? now - lastTickMs_ : 0;
+        lastTickMs_ = now;
+        bool any = false;
+        for (int i = 0; i < active(); i++) any = any || sessions_[i]->streaming();
+        if (!any || dt <= 0 || dt > 5000) return;
+        prefs_.streamHours += dt / 3600000.0;
+        unsavedStreamMs_ += dt;
+        if (unsavedStreamMs_ > 5 * 60 * 1000) {
+            unsavedStreamMs_ = 0;
+            prefs_.save();
+        }
+    }
+
+    // Once, after a week and a couple of hours of real use: a quiet "like it? star it" card.
+    // "Not now" brings it back once a month later; a click on the star or a second "Not now" ends it for good.
+    bool starCardDue() const {
+        if (prefs_.starAsk == "done" || prefs_.firstRun == 0) return false;
+        long long now = unixNow();
+        if (now - prefs_.firstRun < 7 * 86400LL || prefs_.streamHours < 2.0) return false;
+        return prefs_.starAsk != "later" || now - prefs_.starLaterAt >= 30 * 86400LL;
+    }
+
+    void drawStarCard() {
+        if (!starCardDue()) return;
+        const ui::Palette& P = ui::P();
+        const float S = ui::S();
+        float w = ImGui::GetContentRegionAvail().x, h = 120 * S;
+        float y = ImGui::GetWindowHeight() - h - 14 * S;
+        if (ImGui::GetCursorPosY() > y) return; // window too short
+        ImGui::SetCursorPosY(y);
+        ImVec2 a = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), ui::col(P.group, P.dark ? 1.f : 0.85f), 10 * S);
+        drawStar(dl, ImVec2(a.x + 21 * S, a.y + 20 * S), 8 * S, ui::col(ImVec4(0.98f, 0.74f, 0.22f, 1.f)));
+        ImGui::SetCursorScreenPos(ImVec2(a.x + 36 * S, a.y + 10 * S));
+        ImGui::PushFont(ui::fonts().strong);
+        ui::text("Enjoying Lens?", P.label);
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(a.x + 12 * S, a.y + 34 * S));
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(a.x + w - 12 * S - ImGui::GetWindowPos().x);
+        ImGui::PushFont(ui::fonts().small);
+        ui::textSecondary("A star on GitHub helps other people find it.");
+        ImGui::PopFont();
+        ImGui::PopTextWrapPos();
+        ImGui::SetCursorScreenPos(ImVec2(a.x + 12 * S, a.y + h - 40 * S));
+        float bw = w - 24 * S, b1 = bw * 0.62f;
+        if (ui::button("Star on GitHub", true, b1)) {
+            plat::openUrl(kRepoUrl);
+            prefs_.starAsk = "done";
+            prefs_.save();
+        }
+        ImGui::SameLine(0, 6 * S);
+        if (ui::button("Not now", false, bw - b1 - 6 * S)) {
+            prefs_.starAsk = prefs_.starAsk == "later" ? "done" : "later";
+            prefs_.starLaterAt = unixNow();
+            prefs_.save();
+        }
+        ImGui::EndGroup();
+    }
+
+    // Bottom of the sidebar: a newer release is out. Returns whether the card is up.
+    bool drawUpdateCard() {
         Updater::State st = updater_.state();
-        if (st != Updater::State::Available && st != Updater::State::Downloading && st != Updater::State::Ready) return;
+        if (st != Updater::State::Available && st != Updater::State::Downloading && st != Updater::State::Ready) return false;
         const ui::Palette& P = ui::P();
         const float S = ui::S();
         float w = ImGui::GetContentRegionAvail().x, h = 92 * S;
         float y = ImGui::GetWindowHeight() - h - 14 * S;
-        if (ImGui::GetCursorPosY() > y) return; // window too short
+        if (ImGui::GetCursorPosY() > y) return true; // window too short
         ImGui::SetCursorPosY(y);
         ImVec2 a = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1001,6 +1084,7 @@ private:
         }
         ImGui::PopItemWidth();
         ImGui::EndGroup();
+        return true;
     }
 
     // ---------------------------------------------------------------- preview
@@ -1863,6 +1947,15 @@ private:
         ui::row("Source");
         ui::value("github.com/MRRengi/rng-lens", P.secondary);
         ui::rowEnd();
+        ui::row("Like Lens?");
+        if (ui::button("Star on GitHub", false, -1)) {
+            plat::openUrl(kRepoUrl);
+            if (prefs_.starAsk != "done") {
+                prefs_.starAsk = "done";
+                prefs_.save();
+            }
+        }
+        ui::rowEnd();
         ui::endGroup("Free and open source (MIT).");
     }
 
@@ -1874,7 +1967,7 @@ private:
     Discovery disc_;
     Shell shell_;
     bool autostart_ = false, quit_ = false;
-    int64_t lastTrayAt_ = 0, lastThemeAt_ = 0, lastUpdateCheck_ = 0;
+    int64_t lastTrayAt_ = 0, lastThemeAt_ = 0, lastUpdateCheck_ = 0, lastTickMs_ = 0, unsavedStreamMs_ = 0;
     Updater updater_;
     // Updating the phone app over USB (adb install of the APK from the matching release)
     std::thread phoneUpd_;

@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <shlobj.h>
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -273,6 +274,16 @@ bool fileExists(const std::string& path) {
     if (!f) return false;
     fclose(f);
     return true;
+}
+
+void openUrl(const std::string& url) {
+#ifdef _WIN32
+    ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+    if (url.find('\'') != std::string::npos) return;
+    std::string cmd = "xdg-open '" + url + "' >/dev/null 2>&1 &";
+    if (system(cmd.c_str())) {}
+#endif
 }
 
 }  // namespace plat

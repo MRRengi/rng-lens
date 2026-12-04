@@ -63,6 +63,11 @@ struct Prefs {
     bool hotkeys = true;
     std::string theme = "system"; // system | light | dark
     bool autoUpdate = true;       // ask GitHub for a newer release now and then
+    // The "star on GitHub" card: shown once after a week of real use, never again after a click.
+    long long firstRun = 0;      // unix seconds of the first launch
+    double streamHours = 0;      // total time any phone streamed
+    std::string starAsk;         // "" not asked yet | "later" | "done"
+    long long starLaterAt = 0;   // when "Not now" was clicked (unix seconds)
 
     void load();
     void save() const;

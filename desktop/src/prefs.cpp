@@ -99,6 +99,10 @@ void Prefs::load() {
     get(j, "hotkeys", hotkeys);
     get(j, "theme", theme);
     get(j, "autoUpdate", autoUpdate);
+    get(j, "firstRun", firstRun);
+    get(j, "streamHours", streamHours);
+    get(j, "starAsk", starAsk);
+    get(j, "starLaterAt", starLaterAt);
 }
 
 void Prefs::save() const {
@@ -114,7 +118,11 @@ void Prefs::save() const {
               {"closeToTray", closeToTray},
               {"hotkeys", hotkeys},
               {"theme", theme},
-              {"autoUpdate", autoUpdate}};
+              {"autoUpdate", autoUpdate},
+              {"firstRun", firstRun},
+              {"streamHours", streamHours},
+              {"starAsk", starAsk},
+              {"starLaterAt", starLaterAt}};
     std::ofstream out(path());
     out << j.dump(2);
 }
