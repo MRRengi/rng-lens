@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads what background blur and auto-frame need into third_party/vision:
-#   ONNX Runtime 1.20.1 (MIT) for Windows and Linux, PP-HumanSeg (Apache-2.0) and YuNet (MIT) from opencv_zoo.
+#   ONNX Runtime 1.20.1 (MIT, NuGet package Microsoft.ML.OnnxRuntime) for Windows and Linux, PP-HumanSeg (Apache-2.0) and YuNet (MIT) from opencv_zoo.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 V="$ROOT/third_party/vision"
@@ -11,28 +11,41 @@ get() { curl -fsSL --retry 3 --retry-delay 5 -o "$1" "$2"; }
 # Download an archive and check it really is one: a failed download used to reach unzip and break the build.
 getzip() { get "$1" "$2" && unzip -tq "$1" >/dev/null 2>&1 || { echo "not a zip: $2 ($(wc -c < "$1" 2>/dev/null) bytes)"; rm -f "$1"; return 1; }; }
 gettgz() { get "$1" "$2" && tar tzf "$1" >/dev/null 2>&1 || { echo "not a tgz: $2 ($(wc -c < "$1" 2>/dev/null) bytes)"; rm -f "$1"; return 1; }; }
-# The same native libraries ship in Microsoft's NuGet package: the fallback when the GitHub release download fails.
-nuget() { [ -f ort.nupkg ] || getzip ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$ORT"; }
+# ONNX Runtime from Microsoft's NuGet package (the GitHub release assets for 1.20.1 now answer 404).
+getzip ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$ORT"
 if [ ! -f win/onnxruntime.dll ]; then
-  if getzip ort-win.zip "https://github.com/microsoft/onnxruntime/releases/download/v$ORT/onnxruntime-win-x64-$ORT.zip"; then
-    unzip -qjo ort-win.zip "onnxruntime-win-x64-$ORT/lib/onnxruntime.dll" "onnxruntime-win-x64-$ORT/LICENSE" -d win
-    rm ort-win.zip
-  else
-    nuget
-    unzip -qjo ort.nupkg "runtimes/win-x64/native/onnxruntime.dll" "LICENSE.txt" -d win
-    mv -f win/LICENSE.txt win/LICENSE
-  fi
+  unzip -qjo ort.nupkg "runtimes/win-x64/native/onnxruntime.dll" -d win
 fi
 if [ ! -f linux/libonnxruntime.so.1 ]; then
-  if gettgz ort-linux.tgz "https://github.com/microsoft/onnxruntime/releases/download/v$ORT/onnxruntime-linux-x64-$ORT.tgz"; then
-    tar xzf ort-linux.tgz
-    cp "onnxruntime-linux-x64-$ORT/lib/libonnxruntime.so.$ORT" linux/libonnxruntime.so.1
-    rm -rf "onnxruntime-linux-x64-$ORT" ort-linux.tgz
-  else
-    nuget
-    unzip -qjo ort.nupkg "runtimes/linux-x64/native/libonnxruntime.so" -d linux
-    mv -f linux/libonnxruntime.so linux/libonnxruntime.so.1
-  fi
+  unzip -qjo ort.nupkg "runtimes/linux-x64/native/libonnxruntime.so" -d linux
+  mv -f linux/libonnxruntime.so linux/libonnxruntime.so.1
+fi
+LIC="$(unzip -Z1 ort.nupkg | grep -i -m1 '^license' || true)"
+if [ -n "$LIC" ]; then unzip -p ort.nupkg "$LIC" > win/LICENSE; fi
+if [ ! -s win/LICENSE ]; then
+  cat > win/LICENSE <<'MIT'
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+MIT
 fi
 rm -f ort.nupkg
 Z=https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models
