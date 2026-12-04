@@ -7,3 +7,4 @@ tools/dshow-probe/*.exe
 *.keystore
 third_party/vision/
 tools/bench-effects/
+tools/bench-studio/

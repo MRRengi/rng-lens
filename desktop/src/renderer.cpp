@@ -101,6 +101,77 @@ void main() {
 }
 )";
 
+// Studio light: relights the person as if a soft lamp stood in front of them. No depth camera, so the shape
+// comes from what the ML already gives: the person mask (its edges bend the body's normals) and the face box
+// (an ellipsoid for the head). Steps: expose the person for the face, take the room's uneven light off the
+// head, shade with a wrapped key light, add a thin rim light on the side away from the key, lower the
+// backdrop a little. Gains act on luminance with a soft shoulder, so
+// colour stays and highlights don't clip.
+static const char* kStudio = R"(#version 330 core
+in vec2 vUv; out vec4 o;
+uniform sampler2D cur, low, mask;
+uniform float strength, keyX, aspect, faceW;
+uniform vec4 face; // x, y, w, h of the face box, 0..1, top-left origin (like vUv here)
+uniform vec2 maskTexel;
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float M(vec2 uv) { return smoothstep(0.2, 0.8, texture(mask, uv).r); }
+void main() {
+    vec3 c = texture(cur, vUv).rgb;
+    // The mask is coarse (192 px): snap its edge to the picture's edges, as the background composite does,
+    // or the light spills onto the backdrop as a halo.
+    float sum = 0.0, wsum = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            vec2 uv = vUv + vec2(x, y) * maskTexel;
+            vec3 nb = texture(cur, uv).rgb;
+            float w = exp(-dot(nb - c, nb - c) * 40.0) * exp(-float(x * x + y * y) * 0.5);
+            sum += texture(mask, uv).r * w;
+            wsum += w;
+        }
+    float m = smoothstep(0.35, 0.75, sum / max(wsum, 1e-4));
+    // Body shape from the mask: wide gradient for the normals, narrow one for the rim.
+    vec2 r = vec2(0.035 / aspect, 0.035), r2 = r * 0.3;
+    vec2 g = vec2(M(vUv + vec2(r.x, 0)) - M(vUv - vec2(r.x, 0)), M(vUv + vec2(0, r.y)) - M(vUv - vec2(0, r.y)));
+    vec2 g2 = vec2(M(vUv + vec2(r2.x, 0)) - M(vUv - vec2(r2.x, 0)), M(vUv + vec2(0, r2.y)) - M(vUv - vec2(0, r2.y)));
+    vec3 n = normalize(vec3(-g * 1.6, 1.0));
+    // Head: an ellipsoid over the face box (x right, y down, z towards the camera).
+    vec2 fc = face.xy + face.zw * vec2(0.5, 0.47);
+    vec2 d = (vUv - fc) / max(face.zw * vec2(0.62, 0.66), vec2(1e-4));
+    float dl = length(d);
+    if (faceW > 0.0 && dl < 1.0) {
+        vec3 nf = vec3(d * 0.85, sqrt(max(1.0 - dot(d * 0.85, d * 0.85), 0.0)));
+        n = normalize(mix(n, normalize(nf), smoothstep(1.0, 0.6, dl) * faceW));
+    }
+    vec3 L = normalize(vec3(keyX * 0.6, -0.5, 0.75));
+    float shade = clamp((dot(n, L) + 0.55) / 1.55, 0.0, 1.0);
+    float keyGain = mix(0.8, 1.18, shade);
+    // Exposure: bring the face to a studio level (one gain for the whole person, so dark clothes stay dark).
+    // Evenness: only across the head, divide out the room's light (very blurred picture vs the face's mean),
+    // which lifts the half of the face away from the window.
+    float lowL = max(luma(texture(low, vUv).rgb), 0.02);
+    float faceL = max(luma(texture(low, fc).rgb), 0.02);
+    float expo = mix(1.0, clamp(0.5 / faceL, 0.75, 2.4), faceW);
+    float head = faceW * smoothstep(1.45, 0.95, dl);
+    float even = mix(1.0, pow(clamp(faceL / lowL, 0.6, 2.2), 0.9), head);
+    float s = clamp(strength, 0.0, 1.0);
+    float gain = mix(1.0, expo * even * keyGain, s * m) * mix(1.0, 0.8, s * (1.0 - m));
+    float Y = luma(c), Yo = Y * gain;
+    if (Yo > 0.78) Yo = 0.78 + 0.22 * (1.0 - exp(-(Yo - 0.78) / 0.22));
+    Yo = mix(Yo, Yo * Yo * (3.0 - 2.0 * Yo), 0.3 * s * m); // a little contrast back, so even light doesn't look flat
+    vec3 outc = c * (Yo / max(Y, 1e-3));
+    float mx = max(max(outc.r, outc.g), outc.b);
+    if (mx > 1.0) outc /= mx;
+    // Rim: thin edge of the person, on the side away from the key, from above.
+    float edge = clamp(length(g2) * 1.8, 0.0, 1.0) * m;
+    vec2 outward = -g2 / max(length(g2), 1e-4);
+    float side = clamp(dot(outward, normalize(vec2(-keyX * 0.8, -0.6))), 0.0, 1.0);
+    outc += vec3(1.0, 0.96, 0.9) * edge * side * 0.16 * s;
+    // A touch of warm studio light on the person.
+    outc *= mix(vec3(1.0), vec3(1.025, 1.0, 0.965), s * m);
+    o = vec4(clamp(outc, 0.0, 1.0), 1.0);
+}
+)";
+
 // Skin smoothing: edge-preserving blur, only where the colour looks like skin.
 static const char* kSmooth = R"(#version 330 core
 in vec2 vUv; out vec4 o; uniform sampler2D src; uniform vec2 texel; uniform float strength;
@@ -258,6 +329,7 @@ bool Renderer::init() {
     down_ = build(kDown);
     gauss_ = build(kGauss);
     composite_ = build(kComposite);
+    studio_ = build(kStudio);
     smooth_ = build(kSmooth);
     color_ = build(kColor);
     output_ = build(kOutput);
@@ -357,6 +429,16 @@ void Renderer::setMask(const uint8_t* mask, int w, int h) {
     glBindTexture(GL_TEXTURE_2D, maskTex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, mask);
     hasMask_ = true;
+}
+
+void Renderer::setFace(float x, float y, float w, float h, bool valid) {
+    faceValid_ = valid;
+    if (valid) {
+        faceTarget_[0] = x;
+        faceTarget_[1] = y;
+        faceTarget_[2] = w;
+        faceTarget_[3] = h;
+    }
 }
 
 bool Renderer::setBackgroundImage(const std::string& path) {
@@ -568,6 +650,29 @@ void Renderer::render(int outW, int outH, const OutputTransform& t, const Filter
             }
             bindTex(0, cur->tex);
             bindTex(1, image ? bgTex_ : q1_.tex);
+            bindTex(2, maskTex_);
+            draw(dst);
+            cur = &dst;
+        }
+
+        if (f.studio > 0.f && hasMask_) {
+            // The face box eases towards the newest detection (a few a second) and fades in and out.
+            for (int i = 0; i < 4; i++) face_[i] += (faceTarget_[i] - face_[i]) * (faceWeight_ > 0.f ? 0.25f : 1.f);
+            faceWeight_ = std::clamp(faceWeight_ + (faceValid_ ? 0.08f : -0.04f), 0.f, 1.f);
+            blurInto(*cur, 1.f); // q1_ = very blurred picture = the light falling on things
+            const Target& dst = cur == &hist_ ? tmp_ : pingpong();
+            glUseProgram(studio_.id);
+            glUniform1i(studio_.loc("cur"), 0);
+            glUniform1i(studio_.loc("low"), 1);
+            glUniform1i(studio_.loc("mask"), 2);
+            glUniform1f(studio_.loc("strength"), std::min(f.studio, 1.f));
+            glUniform1f(studio_.loc("keyX"), (float)f.studioDir);
+            glUniform1f(studio_.loc("aspect"), (float)ww / wh);
+            glUniform1f(studio_.loc("faceW"), faceWeight_);
+            glUniform2f(studio_.loc("maskTexel"), 0.6f / Vision_kMaskSize, 0.6f / Vision_kMaskSize);
+            glUniform4fv(studio_.loc("face"), 1, face_);
+            bindTex(0, cur->tex);
+            bindTex(1, q1_.tex);
             bindTex(2, maskTex_);
             draw(dst);
             cur = &dst;

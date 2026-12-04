@@ -45,6 +45,8 @@ One by one: [vs Iriun Webcam](https://rengi.dev/lens/iriun-alternative) · [vs D
 - Keeps streaming with the phone's screen locked (screen off = coolest phone)
 - Pause button ("Be right back") and a frozen frame with "Reconnecting..." if Wi-Fi drops, so calls never see a dead camera
 - Exposure on your face: no silhouette with a window behind you
+- Studio light: evens out the room's light on your face, adds a soft key lamp (left, front or right) and a rim
+  light, and lowers the backdrop a little, all on the PC's GPU from the person mask and the face box
 - Updates itself from inside the PC app
 - Clean macOS-style look on the PC and the phone, light and dark with the system
 - Tray icon, start with Windows, global hotkeys (Ctrl+Alt+M/R/T/B/F/P)
@@ -58,6 +60,8 @@ rendered, the screen blacks out at minimum brightness (or lock it: streaming goe
 guard steps quality down before Android would throttle. Decoding, rotation, mirroring, every effect
 and the background / face detection all run on the PC. If the network falls
 behind, the phone drops frames until the next key frame instead of buffering.
+
+Ideas for what comes next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Layout
 
@@ -105,6 +109,8 @@ cd desktop && cmake -B build-linux && cmake --build build-linux -j
   encoder) against `rng-lens --headless`: discovery, H.264, live switch to 1080p, HEVC, 60 fps.
   Plus the microphone: a 440 Hz tone (Opus and AAC) must come out as 440 Hz, and the phone's heat
   guard driven through a heat-up / cool-down story.
+- `tools/studio_bench.py` - the real app relights a portrait lit by a side window and one in a dim room: face
+  evenness, level, separation from the backdrop, no clipping, no halo, skin colour kept.
 - `tools/effects_bench.py` - the real app with the fake phone streaming a photo: each effect is measured
   against a no-effects baseline (b&w has no colour, background blur keeps the person sharp, auto-frame
   zooms in and centres the face, night mode removes grain, and so on).

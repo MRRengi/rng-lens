@@ -371,7 +371,7 @@ struct Session {
         }
         OutputTransform t = transform();
         const FilterPrefs& f = sp.filters;
-        bool wantMask = f.background != "off", wantFace = f.autoFrame || sp.faceExposure;
+        bool wantMask = f.background != "off" || f.studio > 0, wantFace = f.autoFrame || sp.faceExposure || f.studio > 0;
         if ((wantMask || wantFace) && ensureVision()) {
             int aw, ah;
             if (const uint8_t* px = renderer.mapAnalysis(aw, ah)) vision.submit(px, aw, ah, wantMask, wantFace);
@@ -384,6 +384,10 @@ struct Session {
             }
         }
         if (!wantMask) renderer.clearMask();
+        if (f.studio > 0) { // studio light shapes the head from the newest face box
+            FaceBox fb = vision.ready() ? vision.face() : FaceBox();
+            renderer.setFace(fb.x, fb.y, fb.w, fb.h, fb.score > 0 && nowMs() - fb.atMs < 1500);
+        }
         updateFaceExposure(t.quarterTurns);
         bool cropMoved = updateCrop(dt, renderer.workWidth(t.quarterTurns), renderer.workHeight(t.quarterTurns));
 
@@ -1551,7 +1555,7 @@ private:
         bool changed = ui::slider(id.c_str(), v, lo, hi, fmt);
         if (ImGui::IsItemDeactivatedAfterEdit()) prefs_.save();
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
-            *v = lo < 0 ? 0.f : (std::string(label) == "Strength" ? 1.f : 0.f);
+            *v = lo < 0 ? 0.f : std::string(label) == "Strength" ? 1.f : std::string(label) == "Intensity" ? 0.7f : 0.f;
             changed = true;
             prefs_.save();
         }
@@ -1623,6 +1627,30 @@ private:
         else if ((f.background != "off" || f.autoFrame) && !s.vision.ready()) foot = "Loading the background and face models...";
         if (!s.visionWhy.empty()) foot = s.visionWhy;
         ui::endGroup(foot.empty() ? "Auto-frame keeps your face in the shot and follows you when you move." : foot.c_str());
+
+        ui::beginGroup("Light");
+        bool studioOn = f.studio > 0.f;
+        if (toggleRow("Studio light", &studioOn)) {
+            f.studio = studioOn ? 0.7f : 0.f;
+            ch = true;
+            prefs_.save();
+        }
+        if (studioOn) {
+            ch |= fx("Intensity", &f.studio, 0.05f, 1.f);
+            int dir = f.studioDir + 1;
+            const char* dirs[] = {"Left", "Front", "Right"};
+            ui::row("Light from");
+            if (ui::segmented("studioDir", dirs, 3, &dir)) {
+                f.studioDir = dir - 1;
+                ch = true;
+                prefs_.save();
+            }
+            ui::rowEnd();
+        }
+        std::string lfoot = "Studio light evens out the light on your face and adds a soft lamp in front of you.";
+        if (studioOn && s.vision.failed()) lfoot = s.vision.error();
+        else if (studioOn && !s.vision.ready()) lfoot = "Loading the background and face models...";
+        ui::endGroup(lfoot.c_str());
 
         ui::beginGroup("Look");
         const char* cur = "None";

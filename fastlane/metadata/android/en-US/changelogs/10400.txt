@@ -1,0 +1,1 @@
+Studio light: Effects > Light evens out the room's light on your face and adds a soft lamp in front of you, with a rim light and a slightly darker backdrop. Choose where the light comes from: left, front or right.

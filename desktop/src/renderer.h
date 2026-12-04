@@ -3,6 +3,7 @@
 //   decoded YUV -> RGB, upright (rotation)          "work" image at the stream's resolution
 //   -> night mode (motion-adaptive temporal denoise)
 //   -> background blur / replace (person mask from the ML worker, refined against the picture)
+//   -> studio light (relights the person from the mask and the face box)
 //   -> skin smoothing -> sharpen + colour + looks
 //   -> crop (auto-frame) + mirror/flip + letterbox into the output size
 // The output texture is what the preview shows and what the virtual camera receives.
@@ -43,6 +44,8 @@ public:
     // Person mask (0..255, row 0 = top of the upright picture) from the ML worker.
     void setMask(const uint8_t* mask, int w, int h);
     void clearMask() { hasMask_ = false; }
+    // Main face for studio light, 0..1 of the upright picture (top-left origin); valid = false when none.
+    void setFace(float x, float y, float w, float h, bool valid);
     // Loads the replacement background (empty path = none). Returns false if the file can't be read.
     bool setBackgroundImage(const std::string& path);
 
@@ -95,7 +98,10 @@ private:
     void blurInto(const Target& src, float strength);
     void readAnalysis(int w);
 
-    Program convert_, night_, down_, gauss_, composite_, smooth_, color_, output_;
+    Program convert_, night_, down_, gauss_, composite_, studio_, smooth_, color_, output_;
+    float face_[4] = {0.4f, 0.3f, 0.2f, 0.3f}, faceTarget_[4] = {0.4f, 0.3f, 0.2f, 0.3f};
+    float faceWeight_ = 0.f;
+    bool faceValid_ = false;
     GLuint vao_ = 0;
     GLuint texY_ = 0, texU_ = 0, texV_ = 0, maskTex_ = 0, bgTex_ = 0;
     int srcW_ = 0, srcH_ = 0, bgW_ = 0, bgH_ = 0;

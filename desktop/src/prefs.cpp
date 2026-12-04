@@ -24,7 +24,8 @@ json FilterPrefs::toJson() const {
     return {{"brightness", brightness}, {"contrast", contrast}, {"saturation", saturation}, {"warmth", warmth},
             {"look", look}, {"lookAmount", lookAmount}, {"sharpen", sharpen}, {"smooth", smooth}, {"night", night},
             {"background", background}, {"blur", blur}, {"backgroundImage", backgroundImage},
-            {"autoFrame", autoFrame}, {"frameTightness", frameTightness}, {"frameSpeed", frameSpeed}};
+            {"autoFrame", autoFrame}, {"frameTightness", frameTightness}, {"frameSpeed", frameSpeed},
+            {"studio", studio}, {"studioDir", studioDir}};
 }
 
 void FilterPrefs::fromJson(const json& j) {
@@ -43,11 +44,14 @@ void FilterPrefs::fromJson(const json& j) {
     get(j, "autoFrame", autoFrame);
     get(j, "frameTightness", frameTightness);
     get(j, "frameSpeed", frameSpeed);
+    get(j, "studio", studio);
+    get(j, "studioDir", studioDir);
+    studioDir = studioDir < 0 ? -1 : studioDir > 0 ? 1 : 0;
 }
 
 bool FilterPrefs::anyActive() const {
     return brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0 || look != "none" || sharpen > 0 ||
-           smooth > 0 || night > 0 || background != "off" || autoFrame;
+           smooth > 0 || night > 0 || background != "off" || autoFrame || studio > 0;
 }
 
 json SlotPrefs::toJson() const {

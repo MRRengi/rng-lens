@@ -22,6 +22,8 @@ struct FilterPrefs {
     bool autoFrame = false;
     float frameTightness = 0.5f; // 0 = loose (head and shoulders wide) .. 1 = close-up
     float frameSpeed = 0.5f;     // how fast the frame follows
+    float studio = 0.f;          // studio light 0..1 (0 = off): even light on the face, soft key, rim, darker backdrop
+    int studioDir = -1;          // where the key light comes from: -1 left, 0 front, 1 right
 
     nlohmann::json toJson() const;
     void fromJson(const nlohmann::json& j);
