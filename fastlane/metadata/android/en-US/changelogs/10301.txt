@@ -1,0 +1,1 @@
+Fixed the Windows build after an upstream download moved. The PC app now asks once, after a week of use, whether you'd like to star Lens on GitHub. One click and it never asks again.

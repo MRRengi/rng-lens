@@ -67,7 +67,7 @@ void drawStar(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
         float a = -1.5707963f + i * 0.6283185f, rr = (i & 1) ? r * 0.45f : r;
         p[i] = ImVec2(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr);
     }
-    for (int i = 0; i < 10; i++) dl->AddTriangleFilled(c, p[i], p[(i + 1) % 10], col);
+    dl->AddConcavePolyFilled(p, 10, col);
 }
 
 // Tolerant JSON field read: missing, null or mistyped fields give the default instead of throwing.
@@ -1018,7 +1018,7 @@ private:
         if (!starCardDue()) return;
         const ui::Palette& P = ui::P();
         const float S = ui::S();
-        float w = ImGui::GetContentRegionAvail().x, h = 120 * S;
+        float w = ImGui::GetContentRegionAvail().x, h = 110 * S;
         float y = ImGui::GetWindowHeight() - h - 14 * S;
         if (ImGui::GetCursorPosY() > y) return; // window too short
         ImGui::SetCursorPosY(y);
@@ -1038,7 +1038,7 @@ private:
         ImGui::PopFont();
         ImGui::PopTextWrapPos();
         ImGui::SetCursorScreenPos(ImVec2(a.x + 12 * S, a.y + h - 40 * S));
-        float bw = w - 24 * S, b1 = bw * 0.62f;
+        float bw = w - 24 * S, b1 = bw * 0.58f;
         if (ui::button("Star on GitHub", true, b1)) {
             plat::openUrl(kRepoUrl);
             prefs_.starAsk = "done";
