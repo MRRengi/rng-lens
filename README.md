@@ -9,6 +9,10 @@ no pro version: every feature is included.
 
 ⭐ **If it saved you a webcam or a Pro upgrade, a star helps others find it.**
 
+**中文:** rng-lens 免费下载，把安卓手机当电脑摄像头和麦克风（Windows）。免费开源，无水印，无广告。[中文介绍](https://rengi.dev/zh/lens) ·
+**한국어:** [rng-lens 다운로드, 무료 휴대폰 웹캠](https://rengi.dev/ko/lens) ·
+**日本語:** [rng-lens ダウンロード、無料スマホ Web カメラ](https://rengi.dev/ja/lens)
+
 ![rng-lens on the PC](docs/img/rng-lens-pc.png)
 
 The app itself is called **Lens** on the PC and the phone (search "Lens" in the Start menu).
