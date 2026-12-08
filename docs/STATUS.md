@@ -1,7 +1,7 @@
 # rng-lens - where we are
 
 DONE
-- v0.1: phone camera -> HW encoder (zero copy) -> PC (GPU decode, OpenGL) -> virtual camera "rng-lens".
+- v0.1: phone camera -> HW encoder (zero copy) -> PC (GPU decode, OpenGL) -> virtual camera "Lens" (called "rng-lens" before 1.3.0).
   Tested by Maks on a real phone: works
 - v0.2: phone mic (Opus / AAC, voice / raw) -> PC playback; one-file installer; CI releases; GitHub repo.
   Tested by Maks: works
@@ -10,7 +10,7 @@ DONE
 - v1.0 PC: battery / temperature / heat warning / stream timer at the top, temperature graph;
   effects on the GPU (looks, colour, sharpen, skin smoothing, night mode); background blur / picture and
   auto-frame (ONNX Runtime on a worker thread); tray, start with Windows, hotkeys;
-  optional second phone + camera "rng-lens 2"; installer with both cameras, runtime and models
+  optional second phone + camera "Lens 2"; installer with both cameras, runtime and models
 - Benches green: bench.sh 8/8 (thermal policy, discovery, video x4, Opus + AAC tone),
   effects_bench 11/11 (every effect measured against a baseline), wine-bench 3/3 (Windows build,
   two phones, both cameras deliver), sound-bench (real playback), installer install/uninstall under Wine,

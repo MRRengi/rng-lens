@@ -1,5 +1,5 @@
 // Linux virtual camera: writes YUYV frames into a v4l2loopback device.
-// sudo modprobe v4l2loopback exclusive_caps=1 card_label="rng-lens"
+// sudo modprobe v4l2loopback exclusive_caps=1 card_label="Lens"
 #ifndef _WIN32
 #include <dirent.h>
 #include <fcntl.h>
@@ -85,7 +85,8 @@ public:
     }
 
 private:
-    // Camera 1 takes the device labelled "rng-lens" (or the first loopback), camera 2 "rng-lens 2" (or the second).
+    // Camera 1 takes the device labelled "Lens" (or the first loopback), camera 2 "Lens 2" (or the second).
+    // Devices still labelled "rng-lens" / "rng-lens 2" from before the rename are matched too.
     std::string findDevice() const {
         DIR* d = opendir("/sys/class/video4linux");
         if (!d) return {};

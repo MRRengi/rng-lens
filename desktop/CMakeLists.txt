@@ -27,7 +27,7 @@ if(WIN32)
     target_compile_options(rnglens_vcam PRIVATE -include ${SOFTCAM}/mingw_compat.h -fpermissive -w)
     target_link_options(rnglens_vcam PRIVATE -static -static-libgcc -static-libstdc++ -s)
   endif()
-  # The optional second phone's camera, "rng-lens 2": same code, own CLSID and shared memory.
+  # The optional second phone's camera, "Lens 2": same code, own CLSID and shared memory.
   add_library(rnglens_vcam2 SHARED ${SOFTCAM_SRC} ${SOFTCAM}/softcam/softcam.cpp ${SOFTCAM}/softcam/softcam.def)
   target_include_directories(rnglens_vcam2 PRIVATE ${SOFTCAM} ${SOFTCAM}/baseclasses)
   target_compile_definitions(rnglens_vcam2 PRIVATE UNICODE _UNICODE NDEBUG RNGLENS_VCAM_SECOND)

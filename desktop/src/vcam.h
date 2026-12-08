@@ -1,5 +1,5 @@
 #pragma once
-// The system-wide virtual camera other apps see as "rng-lens".
+// The system-wide virtual camera other apps see as "Lens".
 // Windows: our rebranded Softcam DirectShow filter (rnglens_vcam.dll, registered once by the installer).
 // Linux: a v4l2loopback device.
 
@@ -9,7 +9,7 @@
 
 class VirtualCamera {
 public:
-    // index 0 = "rng-lens", 1 = "rng-lens 2" (the optional second phone).
+    // index 0 = "Lens", 1 = "Lens 2" (the optional second phone).
     static std::unique_ptr<VirtualCamera> create(int index = 0);
     virtual ~VirtualCamera() = default;
 

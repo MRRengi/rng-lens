@@ -6,7 +6,7 @@ mirror, filters, virtual camera) runs on the PC.
 
 ## Goals
 
-- Any app on the PC (Zoom, Discord, OBS, Meet in Chrome, Teams) sees a camera called **rng-lens**.
+- Any app on the PC (Zoom, Discord, OBS, Meet in Chrome, Teams) sees a camera called **Lens**.
 - Wi-Fi (auto-discovery) and USB (adb forward).
 - Up to 4K and 60 fps when the phone supports it; H.264 by default, HEVC as an option.
 - Every lens the phone exposes, zoom, focus auto/lock/manual, exposure lock, EV, white-balance lock, torch, stabilization.
@@ -100,7 +100,7 @@ Discovery: phone broadcasts `{"rnglens":1,"name":...,"port":38440}` to UDP 255.2
 ```
 android/   phone app + build.sh
 desktop/   PC app (CMake; Linux native, Windows via mingw toolchain file)
-third_party/softcam  rebranded Softcam (own CLSID, name "rng-lens")
+third_party/softcam  rebranded Softcam (own CLSID, name "Lens")
 tools/     fakephone, bench script
 docs/
 ```

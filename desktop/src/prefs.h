@@ -53,7 +53,7 @@ struct SlotPrefs {
 
 struct Prefs {
     SlotPrefs slot[2];
-    bool secondPhone = false; // the optional second phone tab and camera "rng-lens 2"
+    bool secondPhone = false; // the optional second phone tab and camera "Lens 2"
     bool hardwareDecode = true;
     bool audio = true;             // stream the phone microphone
     int audioSlot = 0;             // which phone's mic plays

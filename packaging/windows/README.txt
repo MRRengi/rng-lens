@@ -1,9 +1,9 @@
 rng-lens - your phone as a webcam. Free, open source, no watermark.
 
 1. Phone: install rng-lens.apk and open it (allow camera and microphone).
-2. PC: install rng-lens-setup.exe - it adds the "rng-lens" camera.
+2. PC: install rng-lens-setup.exe - it adds the "Lens" camera.
 3. PC: run rng-lens.exe. Your phone shows up on the right if both are on the same Wi-Fi - click it.
-4. In Zoom / Discord / OBS / Meet pick the camera called "rng-lens".
+4. In Zoom / Discord / OBS / Meet pick the camera called "Lens".
 
 USB instead of Wi-Fi: enable USB debugging on the phone (Settings > About > tap Build number 7 times,
 then Developer options > USB debugging), plug it in and press USB. adb comes with the installer.

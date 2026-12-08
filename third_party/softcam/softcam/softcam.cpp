@@ -8,7 +8,7 @@
 
 
 // {ADB68203-9BA3-43EC-92B9-8328DFA6B196}
-// rng-lens: RNGLENS_VCAM_SECOND builds the second camera ("rng-lens 2") with its own CLSID.
+// rng-lens: RNGLENS_VCAM_SECOND builds the second camera ("Lens 2") with its own CLSID.
 #ifdef RNGLENS_VCAM_SECOND
 // {D4EA6B25-9840-4EAD-8926-436701254668}
 DEFINE_GUID(CLSID_DShowSoftcam,
