@@ -130,6 +130,10 @@ Section "Lens" SecMain
   !insertmacro Unregister ; an older version's camera, so the DLL can be replaced
   CreateDirectory "$INSTDIR\x86"
   !insertmacro MoveAsideCameras
+  ; The set-aside files go at the next restart, or with the next update, whichever comes first. Nothing
+  ; needs a restart: the new camera works at once, and an app still holding the old one picks up the new one
+  ; when it is reopened. So no "restart now?" at the end.
+  SetRebootFlag false
 
   File "${SRC}\rng-lens.exe"
   File "${SRC}\rnglens_vcam.dll"
