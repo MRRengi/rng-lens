@@ -115,6 +115,8 @@ cd desktop && cmake -B build-linux && cmake --build build-linux -j
   guard driven through a heat-up / cool-down story.
 - `tools/studio_bench.py` - the real app relights a portrait lit by a side window and one in a dim room: face
   evenness, level, separation from the backdrop, no clipping, no halo, skin colour kept.
+- `tools/motion_bench.py` - a person sliding across a busy backdrop: the mask effects must follow the motion
+  (no light left on the backdrop where the person just was, none missing from them), frame by frame.
 - `tools/effects_bench.py` - the real app with the fake phone streaming a photo: each effect is measured
   against a no-effects baseline (b&w has no colour, background blur keeps the person sharp, auto-frame
   zooms in and centres the face, night mode removes grain, and so on).

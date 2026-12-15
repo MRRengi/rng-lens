@@ -192,11 +192,24 @@ struct Session {
     uint64_t framesShown = 0, rateFrames = 0, rateBytes = 0, vcamSent = 0;
     double mbps = 0, fpsShown = 0;
     std::deque<float> temps; // phone temperature, one sample every 2 s
-    std::vector<uint8_t> maskBuf;
+    std::vector<uint8_t> maskBuf, maskSrcBuf;
+    int dumped = 0;
 
     Session(int i, Prefs& p) : index(i), prefs(p), sp(p.slot[i]) {}
 
     bool streaming() const { return conn.state() == Connection::State::Streaming; }
+    // Talking to the phone, even if its camera has not sent a picture yet.
+    bool linked() const {
+        auto st = conn.state();
+        return (st == Connection::State::Streaming || st == Connection::State::Connecting) && !hello.empty();
+    }
+    // Lenses the phone found it cannot stream from.
+    bool badCamera(const std::string& id) const {
+        if (!pstate.contains("badCameras") || !pstate["badCameras"].is_array()) return false;
+        for (const json& b : pstate["badCameras"])
+            if (b.is_string() && b.get<std::string>() == id) return true;
+        return false;
+    }
     std::string name() const { return index == 0 ? "Lens" : "Lens 2"; }
     std::string device() const { return jv(hello, "device", std::string()); }
 
@@ -275,6 +288,14 @@ struct Session {
             seenState = conn.stateSerial();
             pstate = conn.phoneState();
             ui.from(pstate);
+            // The saved lens no longer works on this phone: remember the one it switched to.
+            if (sp.phone.is_object() && sp.phone.contains("camera") && sp.phone["camera"].is_string() &&
+                badCamera(sp.phone["camera"].get<std::string>()) && !ui.camera.empty()) {
+                sp.phone["camera"] = ui.camera;
+                sp.phone.erase("width");
+                sp.phone.erase("height");
+                prefs.save();
+            }
         }
         cam = json::object();
         if (hello.is_object() && hello.contains("cameras") && hello["cameras"].is_array()) {
@@ -377,7 +398,8 @@ struct Session {
             if (const uint8_t* px = renderer.mapAnalysis(aw, ah)) vision.submit(px, aw, ah, wantMask, wantFace);
             renderer.unmapAnalysis();
             int maskW, maskH;
-            if (wantMask && vision.takeMask(maskBuf, maskW, maskH)) renderer.setMask(maskBuf.data(), maskW, maskH);
+            if (wantMask && vision.takeMask(maskBuf, maskW, maskH, &maskSrcBuf))
+                renderer.setMask(maskBuf.data(), maskW, maskH, maskSrcBuf.empty() ? nullptr : maskSrcBuf.data());
             if (newFrame) {
                 int ww = renderer.workWidth(t.quarterTurns), wh = renderer.workHeight(t.quarterTurns);
                 renderer.requestAnalysis(ww >= wh ? 640 : std::max(64, 640 * ww / std::max(1, wh)));
@@ -451,7 +473,7 @@ struct Session {
     bool readbackPending = false;
 
     // Second half of the frame (after the UI was drawn, so the GPU had time): hand the picture over.
-    void deliver(bool dump, const std::string& dumpPath, bool& quit) {
+    void deliver(bool dump, const std::string& dumpPath, int dumpCount, bool& quit) {
         if (!readbackPending) return;
         readbackPending = false;
         if (const uint8_t* px = renderer.mapReadback()) {
@@ -467,11 +489,18 @@ struct Session {
                     rgb[i + 1] = px[i + 1];
                     rgb[i + 2] = px[i];
                 }
-                stbi_write_png(dumpPath.c_str(), w, h, 3, rgb.data(), w * 3);
+                std::string path = dumpPath;
+                if (dumpCount > 1) { // a run of frames: name-000.png, name-001.png, ...
+                    char n[16];
+                    snprintf(n, sizeof(n), "-%03d", dumped);
+                    size_t dot = path.rfind('.');
+                    path.insert(dot == std::string::npos ? path.size() : dot, n);
+                }
+                stbi_write_png(path.c_str(), w, h, 3, rgb.data(), w * 3);
                 printf("dumped %dx%d after %llu frames, %s, vision %s\n", w, h, (unsigned long long)framesShown,
                        decoder.description().c_str(), vision.ready() ? "on" : (vision.failed() ? vision.error().c_str() : "off"));
                 fflush(stdout);
-                quit = true;
+                if (++dumped >= dumpCount) quit = true;
             }
         }
         renderer.unmapReadback();
@@ -648,7 +677,7 @@ private:
         }
         if (updater_.state() == Updater::State::Ready && updater_.launchInstaller()) quit_ = true;
         if (visible) drawUi();
-        for (int i = 0; i < active(); i++) sessions_[i]->deliver(dump && i == 0, opt_.dumpOutput, quit_);
+        for (int i = 0; i < active(); i++) sessions_[i]->deliver(dump && i == 0, opt_.dumpOutput, opt_.dumpCount, quit_);
         if (visible) glfwSwapBuffers(win_);
         updateTray();
     }
@@ -1391,17 +1420,19 @@ private:
     }
 
     void drawCamera(Session& s) {
-        if (!s.streaming() || s.hello.empty() || !s.hello.contains("cameras")) {
+        if (!s.linked() || !s.hello.contains("cameras")) {
             needPhone("Connect a phone to pick its lens, resolution, zoom and focus.");
             return;
         }
         const json& cams = s.hello["cameras"];
+        std::string problem = jv(s.pstate, "problem", std::string());
         ui::beginGroup("Lens and quality");
         ui::row("Lens");
         std::string cur = !s.cam.empty() ? cameraLabel(s.cam) : s.ui.camera;
         if (ui::beginPopupButton("##lens", cur.c_str())) {
             for (const json& c : cams) {
                 std::string id = jv(c, "id", std::string());
+                if (s.badCamera(id)) continue;
                 if (ui::option((cameraLabel(c) + "##" + id).c_str(), id == s.ui.camera) && id != s.ui.camera) {
                     s.ui.camera = id;
                     s.control({{"camera", id}});
@@ -1410,6 +1441,11 @@ private:
             ImGui::EndCombo();
         }
         ui::rowEnd();
+        if (!problem.empty()) {
+            ui::rowBlock();
+            ui::caption(problem.c_str(), ui::P().warn);
+            ui::rowEnd();
+        }
         if (s.cam.empty()) {
             ui::endGroup();
             return;

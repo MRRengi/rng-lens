@@ -213,15 +213,18 @@ void Vision::submit(const uint8_t* rgb, int w, int h, bool wantMask, bool wantFa
         inH_ = h;
         wantMask_ = wantMask;
         wantFace_ = wantFace;
+        inFrame_++;
         hasInput_ = true;
     }
     cv_.notify_one();
 }
 
-bool Vision::takeMask(std::vector<uint8_t>& out, int& w, int& h) {
+bool Vision::takeMask(std::vector<uint8_t>& out, int& w, int& h, std::vector<uint8_t>* src, uint64_t* frame) {
     std::lock_guard<std::mutex> lock(m_);
     if (!maskNew_) return false;
     out = mask_;
+    if (src) *src = maskSrc_;
+    if (frame) *frame = maskFrame_;
     w = h = kMaskSize;
     maskNew_ = false;
     return true;
@@ -254,6 +257,7 @@ void Vision::run() {
     while (!stop_) {
         int w, h;
         bool mask, faceWanted;
+        uint64_t frame;
         {
             std::unique_lock<std::mutex> lock(m_);
             cv_.wait(lock, [&] { return stop_ || hasInput_; });
@@ -263,28 +267,37 @@ void Vision::run() {
             h = inH_;
             mask = wantMask_;
             faceWanted = wantFace_;
+            frame = inFrame_;
             hasInput_ = false;
         }
-        if (mask && nowMs() - lastSegMs_ >= 45) { // ~20 masks a second is plenty; saves CPU
-            runSeg(rgb, w, h);
+        bool segged = false;
+        if (mask && nowMs() - lastSegMs_ >= 33) { // about one mask per camera frame at 30 fps
             lastSegMs_ = nowMs();
+            segged = runSeg(rgb, w, h, frame);
         }
-        if (faceWanted && nowMs() - lastFaceMs_ >= 200) {
-            runFace(rgb, w, h);
+        // With a mask in use, the face comes from the same picture as the mask (the renderer moves both by the
+        // same motion), a bit more often than for auto-frame alone.
+        int64_t faceEvery = mask ? 100 : 200;
+        if (faceWanted && (!mask || segged) && nowMs() - lastFaceMs_ >= faceEvery) {
             lastFaceMs_ = nowMs();
+            runFace(rgb, w, h, frame);
         }
     }
 }
 
-bool Vision::runSeg(const std::vector<uint8_t>& rgb, int w, int h) {
+bool Vision::runSeg(const std::vector<uint8_t>& rgb, int w, int h, uint64_t frame) {
     auto t0 = std::chrono::steady_clock::now();
     const int S = kMaskSize;
     std::vector<float> in((size_t)3 * S * S);
+    std::vector<uint8_t> src((size_t)S * S * 3);
     for (int y = 0; y < S; y++)
         for (int x = 0; x < S; x++) {
             float px[3];
             sample(rgb.data(), w, h, (x + 0.5f) * w / S - 0.5f, (y + 0.5f) * h / S - 0.5f, px);
-            for (int c = 0; c < 3; c++) in[(size_t)c * S * S + (size_t)y * S + x] = (px[c] / 255.f - 0.5f) / 0.5f;
+            for (int c = 0; c < 3; c++) {
+                in[(size_t)c * S * S + (size_t)y * S + x] = (px[c] / 255.f - 0.5f) / 0.5f;
+                src[((size_t)y * S + x) * 3 + c] = (uint8_t)std::lround(px[c]);
+            }
         }
     int64_t shape[4] = {1, 3, S, S};
     OrtValue* input = nullptr;
@@ -306,20 +319,27 @@ bool Vision::runSeg(const std::vector<uint8_t>& rgb, int w, int h) {
     if (maskAcc_.size() != (size_t)S * S) maskAcc_.assign((size_t)S * S, 0.f);
     std::vector<uint8_t> m((size_t)S * S);
     for (size_t i = 0; i < m.size(); i++) {
-        maskAcc_[i] = maskAcc_[i] * 0.4f + std::min(1.f, std::max(0.f, person[i])) * 0.6f; // calms edge flicker
+        // Calms edge flicker, but a real change (someone moving) is taken at once: the renderer only follows
+        // motion since this picture, so an average with older masks would trail behind.
+        float p = std::min(1.f, std::max(0.f, person[i]));
+        float d = std::fabs(p - maskAcc_[i]);
+        float k = d < 0.15f ? 0.6f : d > 0.45f ? 1.f : 0.6f + 0.4f * (d - 0.15f) / 0.3f;
+        maskAcc_[i] += (p - maskAcc_[i]) * k;
         m[i] = (uint8_t)std::lround(maskAcc_[i] * 255.f);
     }
     api_->ReleaseValue(output);
     {
         std::lock_guard<std::mutex> lock(m_);
         mask_.swap(m);
+        maskSrc_.swap(src);
+        maskFrame_ = frame;
         maskNew_ = true;
     }
     segMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return true;
 }
 
-bool Vision::runFace(const std::vector<uint8_t>& rgb, int w, int h) {
+bool Vision::runFace(const std::vector<uint8_t>& rgb, int w, int h, uint64_t frame) {
     auto t0 = std::chrono::steady_clock::now();
     const int S = kFaceSize;
     // Fit the picture into the square input (top-left, black padding), BGR 0..255 as YuNet expects.
@@ -378,6 +398,7 @@ bool Vision::runFace(const std::vector<uint8_t>& rgb, int w, int h) {
     }
     for (OrtValue* v : out) api_->ReleaseValue(v);
     best.atMs = nowMs();
+    best.frame = frame;
     {
         std::lock_guard<std::mutex> lock(m_);
         if (best.score > 0) face_ = best;

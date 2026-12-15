@@ -80,6 +80,172 @@ void main() { // 9-tap gaussian using linear sampling (5 fetches)
 }
 )";
 
+// Mask motion, step 1. The person mask is a few frames old by the time it arrives (picture readback, the ML
+// worker), so anything that moved since would leave the effect behind as a halo. Block matching between the
+// newest picture and the one the mask was made from (both at mask size): for each block, where it was then.
+// Out: offset in mask texels (rg, +-44 mapped to 0..1), match error (b).
+static const char* kFlow = R"(#version 330 core
+in vec2 vUv; out vec4 o;
+uniform sampler2D now, then; uniform vec2 tx;
+const int R = 40; // a fifth of the picture: a head turned fast while the mask is ~6 frames old
+float cost(vec2 uv, vec2 off, float lod, float sp) {
+    float c = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            vec2 p = uv + vec2(x, y) * sp * tx;
+            vec3 d = textureLod(now, p, lod).rgb - textureLod(then, p + off * tx, lod).rgb;
+            c += abs(d.r) + abs(d.g) + abs(d.b);
+        }
+    return c / 27.0 + 0.0008 * length(off); // flat areas match anywhere: prefer no motion there
+}
+void main() {
+    // Coarse to fine: the whole range on an eighth-size picture, then a refinement at each finer size.
+    vec2 best = vec2(0.0);
+    float bc = cost(vUv, best, 3.0, 8.0);
+    for (int y = -R; y <= R; y += 8)
+        for (int x = -R; x <= R; x += 8) {
+            float c = cost(vUv, vec2(x, y), 3.0, 8.0);
+            if (c < bc) { bc = c; best = vec2(x, y); }
+        }
+    vec2 b0 = best;
+    bc = cost(vUv, b0, 2.0, 4.0);
+    for (int y = -4; y <= 4; y += 4)
+        for (int x = -4; x <= 4; x += 4) {
+            float c = cost(vUv, b0 + vec2(x, y), 2.0, 4.0);
+            if (c < bc) { bc = c; best = b0 + vec2(x, y); }
+        }
+    b0 = best;
+    bc = cost(vUv, b0, 1.0, 2.0);
+    for (int y = -2; y <= 2; y += 2)
+        for (int x = -2; x <= 2; x += 2) {
+            float c = cost(vUv, b0 + vec2(x, y), 1.0, 2.0);
+            if (c < bc) { bc = c; best = b0 + vec2(x, y); }
+        }
+    b0 = best;
+    bc = cost(vUv, b0, 0.0, 2.0);
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            float c = cost(vUv, b0 + vec2(x, y), 0.0, 2.0);
+            if (c < bc) { bc = c; best = b0 + vec2(x, y); }
+        }
+    o = vec4((best + 44.0) / 88.0, min(bc * 4.0, 1.0), 1.0);
+}
+)";
+
+// Mask motion, step 1b: how the person as a whole moved. For every whole-texel shift up to +-40, how well the
+// person in the old picture lands on the new one (sparse samples over the old mask); kPick takes the best.
+// Blocks on skin or plain clothes can match the wrong spot; this answer is safe for them and moves the face box.
+static const char* kShift = R"(#version 330 core
+out vec4 o;
+uniform sampler2D now, then, mask;
+float shiftError(vec2 off) {
+    vec2 tx = 1.0 / vec2(textureSize(now, 0));
+    float e = 0.0, n = 0.0;
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < 24; x++) {
+            vec2 p = (vec2(x, y) + 0.5) / 24.0; // a spot in the old picture
+            if (texture(mask, p).r < 0.6) continue;
+            vec3 d = textureLod(then, p, 1.0).rgb - textureLod(now, p - off * tx, 1.0).rgb;
+            e += abs(d.r) + abs(d.g) + abs(d.b);
+            n += 1.0;
+        }
+    return n > 8.0 ? e / (3.0 * n) : 1.0;
+}
+#ifdef PICK
+uniform sampler2D shifts;
+void main() {
+    float best = 1e9;
+    vec2 off = vec2(0.0);
+    for (int y = 0; y < 41; y++)
+        for (int x = 0; x < 41; x++) {
+            vec2 d = (vec2(x, y) - 20.0) * 2.0;
+            float e = texelFetch(shifts, ivec2(x, y), 0).r * 0.25 + 0.0004 * length(d);
+            if (e < best) { best = e; off = d; }
+        }
+    vec2 c = off;
+    for (int i = 0; i < 9; i++) { // the in-between texels around the best
+        vec2 d = c + vec2(i % 3 - 1, i / 3 - 1);
+        if (i == 4) continue;
+        float e = shiftError(d) + 0.0004 * length(d);
+        if (e < best) { best = e; off = d; }
+    }
+    o = vec4((off + 44.0) / 88.0, best < 0.22 ? 1.0 : 0.0, 1.0); // b = found the body
+}
+#else
+void main() { // every other texel up to +-40
+    o = vec4(min(shiftError((floor(gl_FragCoord.xy) - 20.0) * 2.0) * 4.0, 1.0), 0.0, 0.0, 1.0); // x4: finer 8-bit steps
+}
+#endif
+)";
+
+// Mask motion, step 2: per mask texel, decide where it was in the mask's picture - with the body, with its own
+// block or a neighbour's, or standing still - by which fits this texel best (keeps the person's edge sharp where
+// the body and the backdrop move differently), and fetch the mask from there.
+static const char* kWarp = R"(#version 330 core
+in vec2 vUv; out vec4 o;
+uniform sampler2D now, then, flow, mask, body; uniform vec2 tx;
+const float R1 = 44.0;
+float fit(vec2 off) { // 3x3 texels: how well the old picture at uv+off matches the new one at uv
+    float e = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            vec3 d = texture(now, vUv + vec2(x, y) * tx).rgb - texture(then, vUv + (vec2(x, y) + off) * tx).rgb;
+            e += abs(d.r) + abs(d.g) + abs(d.b);
+        }
+    return e / 27.0;
+}
+void main() {
+    ivec2 fs = textureSize(flow, 0);
+    ivec2 fc = ivec2(vUv * vec2(fs));
+    vec4 bm = texelFetch(body, ivec2(0), 0);
+    vec2 b = bm.rg * (2.0 * R1) - R1;
+    // Far from the person (no mask here, where the body came from, or where this block came from): backdrop.
+    vec2 own = texelFetch(flow, fc, 0).rg * (2.0 * R1) - R1;
+    if (max(max(texture(mask, vUv).r, texture(mask, vUv + b * tx).r), texture(mask, vUv + own * tx).r) < 0.01 &&
+        max(texture(mask, vUv + vec2(6.0, 0.0) * tx).r, texture(mask, vUv - vec2(6.0, 0.0) * tx).r) < 0.01) {
+        o = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    // The body's own motion (fine-tuned by a texel): right for nearly all of the person, never blotchy.
+    vec2 bodyOff = vec2(0.0);
+    float bodyE = 1e9;
+    if (bm.b > 0.5) {
+        for (int i = 0; i < 9; i++) {
+            vec2 off = b + vec2(i % 3 - 1, i / 3 - 1);
+            float e = fit(off);
+            if (e < bodyE) { bodyE = e; bodyOff = off; }
+        }
+    }
+    // The blocks' own motion (this one or a neighbour's), and standing still (a webcam's backdrop doesn't move):
+    // for what moves differently from the body - the backdrop showing up behind it, a hand. Kept apart by what
+    // they say: "backdrop" (lands outside the old mask) or "person" (lands inside it).
+    vec2 bgOff = vec2(0.0), pOff = bodyOff;
+    float bgE = 1e9, pE = bodyE;
+    for (int i = 0; i < 10; i++) {
+        ivec2 n = i == 9 ? ivec2(0) : ivec2(i % 3 - 1, i / 3 - 1);
+        vec2 off = i == 9 ? vec2(0.0) : texelFetch(flow, clamp(fc + n, ivec2(0), fs - 1), 0).rg * (2.0 * R1) - R1;
+        float e = fit(off) + 0.004 * float(abs(n.x) + abs(n.y));
+        if (texture(mask, vUv + off * tx).r > 0.5) {
+            // Putting the person somewhere the body doesn't explain takes a really good fit, and the further from
+            // the body's motion the better it must be (a head turns, it doesn't fly the other way): where the
+            // backdrop just came out from behind someone, a wall the colour of skin would otherwise fit "the face
+            // stayed here" and paint them back in.
+            if (bm.b > 0.5) e += 0.004 * length(off - b);
+            if (e < 0.06 && e < pE - 0.03) { pE = e; pOff = off; }
+        } else if (e < bgE) {
+            bgE = e;
+            bgOff = off;
+        }
+    }
+    // Close calls go to the backdrop: light spilt onto the wall (say a skin-coloured patch of it next to the head,
+    // which fits the body's motion by chance) shows far more than a slightly tight edge. Unless the person fits
+    // really well: then a patch of wall that happens to match a cheek must do clearly better.
+    vec2 off = bgE < pE + (pE < 0.03 ? -0.012 : 0.005) ? bgOff : pOff;
+    float m = texture(mask, vUv + off * tx).r;
+    o = vec4(m, 0.0, 0.0, 1.0);
+}
+)";
+
 // Background: refine the low-res person mask against the full-res picture (joint bilateral), then mix.
 static const char* kComposite = R"(#version 330 core
 in vec2 vUv; out vec4 o;
@@ -109,14 +275,20 @@ void main() {
 // colour stays and highlights don't clip.
 static const char* kStudio = R"(#version 330 core
 in vec2 vUv; out vec4 o;
-uniform sampler2D cur, low, mask;
+uniform sampler2D cur, low, mask, body;
 uniform float strength, keyX, aspect, faceW;
-uniform vec4 face; // x, y, w, h of the face box, 0..1, top-left origin (like vUv here)
+uniform vec4 face0; // x, y, w, h of the face box, 0..1, top-left origin (like vUv here)
 uniform vec2 maskTexel;
+uniform bool motion; // the mask was moved to this picture; body = how the person moved since the face was found
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float M(vec2 uv) { return smoothstep(0.2, 0.8, texture(mask, uv).r); }
 void main() {
     vec3 c = texture(cur, vUv).rgb;
+    vec4 face = face0;
+    if (motion) { // the face was found in the mask's picture: move it along with the body
+        vec4 bm = texelFetch(body, ivec2(0), 0);
+        if (bm.b > 0.5) face.xy -= (bm.rg * 88.0 - 44.0) * maskTexel / 0.6;
+    }
     // The mask is coarse (192 px): snap its edge to the picture's edges, as the background composite does,
     // or the light spills onto the backdrop as a halo.
     float sum = 0.0, wsum = 0.0;
@@ -330,6 +502,10 @@ bool Renderer::init() {
     gauss_ = build(kGauss);
     composite_ = build(kComposite);
     studio_ = build(kStudio);
+    flow_ = build(kFlow);
+    warp_ = build(kWarp);
+    shift_ = build(kShift);
+    pick_ = build((std::string(kShift).insert(std::string(kShift).find('\n') + 1, "#define PICK\n")).c_str());
     smooth_ = build(kSmooth);
     color_ = build(kColor);
     output_ = build(kOutput);
@@ -350,6 +526,7 @@ bool Renderer::init() {
     texU_ = makeTex();
     texV_ = makeTex();
     maskTex_ = makeTex();
+    maskSrcTex_ = makeTex();
     GLint ok = 0;
     glGetProgramiv(output_.id, GL_LINK_STATUS, &ok);
     return ok != 0;
@@ -362,11 +539,11 @@ void Renderer::shutdown() {
     if (afence_) glDeleteSync(afence_);
     if (pbo_) glDeleteBuffers(1, &pbo_);
     if (apbo_) glDeleteBuffers(1, &apbo_);
-    for (Target* t : {&work_, &tmp_, &hist_, &histNext_, &q1_, &q2_, &analysis_, &out_, &glassA_, &glassB_, &glass_, &hold_, &badge_}) t->release();
-    GLuint t[5] = {texY_, texU_, texV_, maskTex_, bgTex_};
-    glDeleteTextures(5, t);
+    for (Target* t : {&work_, &tmp_, &hist_, &histNext_, &q1_, &q2_, &analysis_, &out_, &glassA_, &glassB_, &glass_, &hold_, &badge_, &small_, &flowT_, &moved_, &bodyT_, &shiftT_}) t->release();
+    GLuint t[6] = {texY_, texU_, texV_, maskTex_, bgTex_, maskSrcTex_};
+    glDeleteTextures(6, t);
     glDeleteVertexArrays(1, &vao_);
-    for (Program* p : {&convert_, &night_, &down_, &gauss_, &composite_, &smooth_, &color_, &output_, &hold_prog_}) glDeleteProgram(p->id);
+    for (Program* p : {&convert_, &night_, &down_, &gauss_, &composite_, &studio_, &smooth_, &color_, &output_, &hold_prog_, &flow_, &warp_, &shift_, &pick_}) glDeleteProgram(p->id);
 }
 
 void Renderer::ensurePlanes(int w, int h, bool nv12) {
@@ -424,11 +601,74 @@ void Renderer::upload(AVFrame* f) {
     av_frame_free(&tmp);
 }
 
-void Renderer::setMask(const uint8_t* mask, int w, int h) {
+void Renderer::setMask(const uint8_t* mask, int w, int h, const uint8_t* src) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glBindTexture(GL_TEXTURE_2D, maskTex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, mask);
     hasMask_ = true;
+    hasMaskSrc_ = src != nullptr && w == Vision_kMaskSize && h == Vision_kMaskSize;
+    if (hasMaskSrc_) {
+        glBindTexture(GL_TEXTURE_2D, maskSrcTex_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, src);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+        glGenerateMipmap(GL_TEXTURE_2D); // the motion search starts on the quarter-size picture
+    }
+    motionDirty_ = true;
+}
+
+// Moves the mask to the newest picture (see kFlow / kWarp). small_ is refreshed with every analysis picture.
+void Renderer::followMotion() {
+    if (!hasMaskSrc_ || !small_.tex) {
+        motionValid_ = false;
+        return;
+    }
+    if (!motionDirty_ && motionValid_) return;
+    const int S = Vision_kMaskSize;
+    glBindTexture(GL_TEXTURE_2D, small_.tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    flowT_.ensure(S / 2, S / 2, GL_NEAREST); // one search per 2x2 mask texels
+    moved_.ensure(S, S);
+    glUseProgram(flow_.id);
+    glUniform1i(flow_.loc("now"), 0);
+    glUniform1i(flow_.loc("then"), 1);
+    glUniform2f(flow_.loc("tx"), 1.f / S, 1.f / S);
+    bindTex(0, small_.tex);
+    bindTex(1, maskSrcTex_);
+    draw(flowT_);
+    shiftT_.ensure(41, 41, GL_NEAREST);
+    glUseProgram(shift_.id);
+    glUniform1i(shift_.loc("now"), 0);
+    glUniform1i(shift_.loc("then"), 1);
+    glUniform1i(shift_.loc("mask"), 2);
+    bindTex(0, small_.tex);
+    bindTex(1, maskSrcTex_);
+    bindTex(2, maskTex_);
+    draw(shiftT_);
+    bodyT_.ensure(1, 1, GL_NEAREST);
+    glUseProgram(pick_.id);
+    glUniform1i(pick_.loc("now"), 0);
+    glUniform1i(pick_.loc("then"), 1);
+    glUniform1i(pick_.loc("mask"), 2);
+    glUniform1i(pick_.loc("shifts"), 3);
+    bindTex(3, shiftT_.tex);
+    draw(bodyT_);
+    glUseProgram(warp_.id);
+    glUniform1i(warp_.loc("now"), 0);
+    glUniform1i(warp_.loc("then"), 1);
+    glUniform1i(warp_.loc("flow"), 2);
+    glUniform1i(warp_.loc("mask"), 3);
+    glUniform1i(warp_.loc("body"), 4);
+    glUniform2f(warp_.loc("tx"), 1.f / S, 1.f / S);
+    bindTex(0, small_.tex);
+    bindTex(1, maskSrcTex_);
+    bindTex(2, flowT_.tex);
+    bindTex(3, maskTex_);
+    bindTex(4, bodyT_.tex);
+    draw(moved_);
+    glActiveTexture(GL_TEXTURE0);
+    motionDirty_ = false;
+    motionValid_ = true;
 }
 
 void Renderer::setFace(float x, float y, float w, float h, bool valid) {
@@ -635,6 +875,12 @@ void Renderer::render(int outW, int outH, const OutputTransform& t, const Filter
         }
 
         auto pingpong = [&]() -> const Target& { return cur == &tmp_ ? work_ : tmp_; };
+        bool motion = false;
+        if (hasMask_ && (f.background != "off" || f.studio > 0.f)) {
+            followMotion();
+            motion = motionValid_;
+        }
+        GLuint maskNow = motion ? moved_.tex : maskTex_;
 
         if (f.background != "off" && hasMask_) {
             bool image = f.background == "image" && bgTex_;
@@ -650,14 +896,15 @@ void Renderer::render(int outW, int outH, const OutputTransform& t, const Filter
             }
             bindTex(0, cur->tex);
             bindTex(1, image ? bgTex_ : q1_.tex);
-            bindTex(2, maskTex_);
+            bindTex(2, maskNow);
             draw(dst);
             cur = &dst;
         }
 
         if (f.studio > 0.f && hasMask_) {
-            // The face box eases towards the newest detection (a few a second) and fades in and out.
-            for (int i = 0; i < 4; i++) face_[i] += (faceTarget_[i] - face_[i]) * (faceWeight_ > 0.f ? 0.25f : 1.f);
+            // The face box eases towards the newest detection (a few a second) and fades in and out. Light easing:
+            // the studio shader moves it with the picture, more easing would only add lag.
+            for (int i = 0; i < 4; i++) face_[i] += (faceTarget_[i] - face_[i]) * (faceWeight_ > 0.f ? 0.5f : 1.f);
             faceWeight_ = std::clamp(faceWeight_ + (faceValid_ ? 0.08f : -0.04f), 0.f, 1.f);
             blurInto(*cur, 1.f); // q1_ = very blurred picture = the light falling on things
             const Target& dst = cur == &hist_ ? tmp_ : pingpong();
@@ -670,10 +917,13 @@ void Renderer::render(int outW, int outH, const OutputTransform& t, const Filter
             glUniform1f(studio_.loc("aspect"), (float)ww / wh);
             glUniform1f(studio_.loc("faceW"), faceWeight_);
             glUniform2f(studio_.loc("maskTexel"), 0.6f / Vision_kMaskSize, 0.6f / Vision_kMaskSize);
-            glUniform4fv(studio_.loc("face"), 1, face_);
+            glUniform4fv(studio_.loc("face0"), 1, face_);
+            glUniform1i(studio_.loc("body"), 3);
+            glUniform1i(studio_.loc("motion"), motion);
             bindTex(0, cur->tex);
             bindTex(1, q1_.tex);
-            bindTex(2, maskTex_);
+            bindTex(2, maskNow);
+            bindTex(3, motion ? bodyT_.tex : maskTex_);
             draw(dst);
             cur = &dst;
         }
@@ -788,6 +1038,12 @@ void Renderer::readAnalysis(int w) {
     glUniform2f(down_.loc("texel"), 0.25f * work_.w / w / work_.w, 0.25f * work_.h / h / work_.h);
     bindTex(0, work_.tex);
     draw(analysis_);
+    // The same picture at mask size, sampled the way the ML worker samples it (bilinear at texel centres).
+    small_.ensure(Vision_kMaskSize, Vision_kMaskSize);
+    glUniform2f(down_.loc("texel"), 0.f, 0.f);
+    bindTex(0, analysis_.tex);
+    draw(small_);
+    motionDirty_ = true;
     size_t need = (size_t)w * h * 3;
     if (!apbo_) glGenBuffers(1, &apbo_);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, apbo_);

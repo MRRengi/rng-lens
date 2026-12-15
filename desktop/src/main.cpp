@@ -2,6 +2,7 @@
 //   rng-lens [--connect 192.168.1.5] [--tray]
 //   rng-lens --headless --connect 127.0.0.1[:38440] [--frames 120] [--png out.png] [--control '{"zoom":2}']
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -26,6 +27,7 @@ int main(int argc, char** argv) {
         else if (a == "--tray") opt.startHidden = true;
         else if (a == "--dump-output") opt.dumpOutput = next();
         else if (a == "--dump-after") opt.dumpAfter = atoi(next().c_str());
+        else if (a == "--dump-count") opt.dumpCount = std::max(1, atoi(next().c_str()));
         else if (a == "--connect") {
             connect = true;
             host = next();

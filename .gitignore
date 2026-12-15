@@ -8,3 +8,4 @@ tools/dshow-probe/*.exe
 third_party/vision/
 tools/bench-effects/
 tools/bench-studio/
+tools/bench-motion/

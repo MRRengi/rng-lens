@@ -42,7 +42,9 @@ public:
     int workHeight(int quarterTurns) const { return (quarterTurns & 1) ? srcW_ : srcH_; }
 
     // Person mask (0..255, row 0 = top of the upright picture) from the ML worker.
-    void setMask(const uint8_t* mask, int w, int h);
+    // `src` (optional): the w x h RGB picture the mask was made from; with it, the mask is moved along with
+    // whatever moved in the picture since, so effects don't trail behind someone moving.
+    void setMask(const uint8_t* mask, int w, int h, const uint8_t* src = nullptr);
     void clearMask() { hasMask_ = false; }
     // Main face for studio light, 0..1 of the upright picture (top-left origin); valid = false when none.
     void setFace(float x, float y, float w, float h, bool valid);
@@ -98,12 +100,16 @@ private:
     void blurInto(const Target& src, float strength);
     void readAnalysis(int w);
 
-    Program convert_, night_, down_, gauss_, composite_, studio_, smooth_, color_, output_;
+    void followMotion();
+    Program convert_, night_, down_, gauss_, composite_, studio_, smooth_, color_, output_, flow_, warp_, shift_, pick_;
     float face_[4] = {0.4f, 0.3f, 0.2f, 0.3f}, faceTarget_[4] = {0.4f, 0.3f, 0.2f, 0.3f};
     float faceWeight_ = 0.f;
     bool faceValid_ = false;
     GLuint vao_ = 0;
-    GLuint texY_ = 0, texU_ = 0, texV_ = 0, maskTex_ = 0, bgTex_ = 0;
+    GLuint texY_ = 0, texU_ = 0, texV_ = 0, maskTex_ = 0, bgTex_ = 0, maskSrcTex_ = 0;
+    // Mask motion: small_ = the newest picture at mask size, flowT_ = where each block was in the mask's picture,
+    // bodyT_ = how the person as a whole moved, moved_ = the mask moved to now.
+    bool hasMaskSrc_ = false, motionDirty_ = false, motionValid_ = false;
     int srcW_ = 0, srcH_ = 0, bgW_ = 0, bgH_ = 0;
     bool nv12_ = false, hasMask_ = false, histValid_ = false;
     float mat_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -111,6 +117,7 @@ private:
     std::string bgPath_;
 
     Target work_, tmp_, hist_, histNext_, q1_, q2_, analysis_, out_, glassA_, glassB_, glass_, hold_, badge_;
+    Target small_, flowT_, moved_, bodyT_, shiftT_;
     Program hold_prog_;
     bool badgeOn_ = false;
 
