@@ -1,0 +1,2 @@
+Studio light and background effects now keep up when you move: no more bright outline left behind where you just were.
+If a lens doesn't work on your phone (some phones stop opening hidden lenses after an update), Lens switches to the main camera by itself, and you can pick another lens even before the picture starts.
