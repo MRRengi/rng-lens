@@ -21,6 +21,7 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 Name "${NAME}"
 OutFile "${OUTFILE}"
@@ -115,6 +116,22 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  ; An update goes where Lens already is (read here: the key is in the 64-bit registry view).
+  ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+  ${If} $0 != ""
+    StrCpy $INSTDIR $0
+  ${EndIf}
+FunctionEnd
+
+; The app's own updater runs "setup /S /relaunch": no pages, and the new Lens starts when it's done. Started through
+; Explorer so it runs as the user, not with the installer's admin rights.
+Function .onInstSuccess
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/relaunch" $1
+  ${IfNot} ${Errors}
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\rng-lens.exe"'
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit

@@ -1,0 +1,1 @@
+Windows updates are one click: confirm the admin prompt once and Lens updates and restarts by itself.

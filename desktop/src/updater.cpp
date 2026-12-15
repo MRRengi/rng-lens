@@ -241,9 +241,12 @@ bool Updater::launchInstaller() {
         f = file_;
     }
     if (f.empty()) return false;
-    // The installer asks for admin itself (UAC), closes the running rng-lens and offers to start the new one.
-    HINSTANCE h = ShellExecuteW(nullptr, L"open", widen(f).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    return (INT_PTR)h > 32;
+    // One click: Windows asks for admin once (UAC, the camera lives in Program Files), then the installer runs
+    // without any pages, closes this rng-lens and starts the new one.
+    HINSTANCE h = ShellExecuteW(nullptr, L"open", widen(f).c_str(), L"/S /relaunch", nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)h > 32) return true;
+    set(State::Available); // "No" on the admin prompt: back to the Update button
+    return false;
 #else
     return false;
 #endif

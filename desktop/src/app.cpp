@@ -1940,7 +1940,7 @@ private:
         switch (us) {
         case Updater::State::UpToDate: foot = "You have the latest version."; break;
         case Updater::State::Available: foot = "Lens " + updater_.latest() + " is out."; break;
-        case Updater::State::Downloading: foot = "Downloading the installer..."; break;
+        case Updater::State::Downloading: foot = "Downloading the update. Lens restarts by itself when it's in."; break;
         case Updater::State::Failed: foot = "Couldn't check: " + updater_.error() + "."; break;
         case Updater::State::Unsupported: foot = "Updates are checked on Windows only."; break;
         default: foot = "Only the version number is fetched from GitHub. Nothing about you is sent."; break;
