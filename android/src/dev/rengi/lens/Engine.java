@@ -59,6 +59,13 @@ final class Engine implements Link.Listener, Pipeline.Sink, AudioPipeline.Sink {
     private java.lang.reflect.Method thermalStatusM, thermalHeadroomM;
     private android.os.PowerManager powerManager;
     private long lastBytes, lastStatsAt;
+    // Lenses the phone lists but refuses to stream from (seen on HyperOS hidden ids). Camera thread only.
+    private final java.util.Set<String> badCams = new java.util.HashSet<String>();
+    private volatile long framesThisStart;
+    private int startToken, failedToken;
+    private String failCam;
+    private int camFails;
+    private String problem = "";
 
     Engine(Context context, Status status) {
         this.context = context.getApplicationContext();
@@ -95,6 +102,7 @@ final class Engine implements Link.Listener, Pipeline.Sink, AudioPipeline.Sink {
             @Override
             public void run() {
                 catalog = Catalog.build((CameraManager) context.getSystemService(Context.CAMERA_SERVICE));
+                loadBadCams();
                 Catalog.Cam cam = catalog.find(null);
                 if (cam != null) settings.camera = cam.id;
                 Log.i(TAG, "cameras: " + catalog.cams.size() + ", avc " + catalog.avcEncoder + ", hevc " + catalog.hevcEncoder);
@@ -295,6 +303,7 @@ final class Engine implements Link.Listener, Pipeline.Sink, AudioPipeline.Sink {
                     return;
                 }
                 if ((change & Settings.CHANGE_RESTART) != 0) {
+                    problem = "";
                     startPipeline();
                 } else {
                     if ((change & Settings.CHANGE_REQUEST) != 0) {
@@ -346,10 +355,91 @@ final class Engine implements Link.Listener, Pipeline.Sink, AudioPipeline.Sink {
             status.onStatus("No usable camera found", false);
             return;
         }
+        if (!cam.id.equals(settings.camera)) {
+            settings.zoom = 1f;
+            settings.torch = false;
+        }
         settings.camera = cam.id;
         running_ = effective();
+        framesThisStart = 0;
+        final int token = ++startToken;
         pipeline.start(catalog, cam, running_, thermal.limits().bitrateScale);
+        // A lens can open without an error and still never deliver a frame.
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (token == startToken && link != null && framesThisStart == 0) onPipelineError("no picture from the camera");
+            }
+        }, 6000);
         report();
+    }
+
+    private String mainCameraId() {
+        for (Catalog.Cam c : catalog.cams)
+            if (c.facing == CameraCharacteristics.LENS_FACING_BACK) return c.id;
+        return catalog.cams.isEmpty() ? null : catalog.cams.get(0).id;
+    }
+
+    /** Camera thread. Retries a failing camera; a lens that never gave a frame twice in a row is dropped for the main one. */
+    private void handleCameraFailure(String what) {
+        if (link == null || catalog == null) return;
+        if (failedToken == startToken) return; // this start already counted (error plus watchdog)
+        failedToken = startToken;
+        Catalog.Cam cur = pipeline.camera();
+        String id = cur != null ? cur.id : settings.camera;
+        String main = mainCameraId();
+        if (framesThisStart == 0 && id != null && !id.equals(main)) {
+            if (id.equals(failCam)) camFails++;
+            else {
+                failCam = id;
+                camFails = 1;
+            }
+            if (camFails >= 2) {
+                Log.w(TAG, "camera " + id + " never streamed, dropping it");
+                badCams.add(id);
+                saveBadCams();
+                removeBadCams();
+                failCam = null;
+                camFails = 0;
+                settings.camera = main;
+                problem = "That lens doesn't work on this phone, switched to the main camera";
+                status.onStatus(problem, true);
+                startPipeline();
+                sendState();
+                return;
+            }
+        }
+        problem = "Camera problem: " + what + ", retrying";
+        status.onStatus(problem, true);
+        sendState();
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (link != null) startPipeline();
+            }
+        }, 1500);
+    }
+
+    // The list is per system build: an OS update can fix or break a lens, so it is probed again.
+    private void loadBadCams() {
+        android.content.SharedPreferences p = context.getSharedPreferences("lens", Context.MODE_PRIVATE);
+        if (Build.FINGERPRINT.equals(p.getString("badCamsBuild", ""))) {
+            for (String id : p.getString("badCams", "").split(",")) if (!id.isEmpty()) badCams.add(id);
+        }
+        removeBadCams();
+    }
+
+    private void saveBadCams() {
+        context.getSharedPreferences("lens", Context.MODE_PRIVATE).edit()
+                .putString("badCamsBuild", Build.FINGERPRINT)
+                .putString("badCams", android.text.TextUtils.join(",", badCams))
+                .apply();
+    }
+
+    private void removeBadCams() {
+        for (java.util.Iterator<Catalog.Cam> it = catalog.cams.iterator(); it.hasNext(); ) {
+            if (badCams.contains(it.next().id)) it.remove();
+        }
     }
 
     /** The user's settings with the thermal limits applied. */
@@ -399,6 +489,11 @@ final class Engine implements Link.Listener, Pipeline.Sink, AudioPipeline.Sink {
 
     @Override
     public void onFrame(ByteBuffer data, int size, long ptsUs, boolean key) {
+        if (framesThisStart++ == 0) { // the lens works
+            failCam = null;
+            camFails = 0;
+            if (problem.startsWith("Camera problem")) problem = "";
+        }
         Link l = link;
         if (l != null) l.sendFrame(data, size, ptsUs, key);
     }
@@ -406,13 +501,12 @@ final class Engine implements Link.Listener, Pipeline.Sink, AudioPipeline.Sink {
     @Override
     public void onPipelineError(final String what) {
         Log.e(TAG, what);
-        status.onStatus("Camera problem: " + what + " - retrying", true);
-        handler.postDelayed(new Runnable() {
+        handler.post(new Runnable() {
             @Override
             public void run() {
-                if (link != null) startPipeline();
+                handleCameraFailure(what);
             }
-        }, 1500);
+        });
     }
 
     // ---- state ----
@@ -430,6 +524,8 @@ final class Engine implements Link.Listener, Pipeline.Sink, AudioPipeline.Sink {
     private JSONObject stateJson() throws JSONException {
         JSONObject s = settings.toJson();
         s.put("orient", deviceOrientation);
+        s.put("badCameras", new org.json.JSONArray(badCams));
+        s.put("problem", problem);
         s.put("streamWidth", pipeline.width());
         s.put("streamHeight", pipeline.height());
         s.put("streamFps", pipeline.fps());
